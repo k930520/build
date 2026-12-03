@@ -83,7 +83,7 @@ func (mgr *DefaultManager) myOnGetCertificate(
 }
 
 func (mgr *DefaultManager) generateServerCert(key string, sans []string) (*tls.Certificate, error) {
-	if mgr.interCert.NotAfter.Before(time.Now().UTC().Add(time.Hour * 24)) {
+	if mgr.interCert == nil || mgr.interCert.NotAfter.Before(time.Now().UTC().Add(time.Hour*24)) {
 		mgr.interCert, mgr.interKey, _ = generateIntermediate(strings.ReplaceAll(mgr.rootCert.Subject.CommonName, "Root", "Intermediate"), mgr.rootCert, mgr.rootKey.(crypto.Signer), time.Hour*24*32)
 	}
 	template, leafKey, err := newCert(key, x509util.DefaultLeafTemplate, sans, time.Hour*24*9)
