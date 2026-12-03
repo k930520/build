@@ -19,6 +19,8 @@ import (
 
 type aghaTLSOpt struct {
 	bindHosts []string
+	interCert *x509.Certificate
+	interKey  crypto.PrivateKey
 	rootCert  *x509.Certificate
 	rootKey   crypto.PrivateKey
 	certs     map[string]*tls.Certificate
@@ -38,8 +40,7 @@ func (mgr *DefaultManager) myOnGetCertificate(
 		serverName := chi.ServerName
 		var key string
 		if serverName == mgr.extTLSConf.ServerName {
-			serverName = mgr.bindHosts[0]
-			key = serverName
+			key = "AdGuardHome"
 		} else {
 			eTLD, ok := publicsuffix.PublicSuffix(serverName)
 			if ok {
@@ -49,13 +50,13 @@ func (mgr *DefaultManager) myOnGetCertificate(
 		}
 		certificate, ok := mgr.certs[key]
 		if ok && !certificate.Leaf.NotAfter.Before(time.Now().UTC().Add(time.Hour*24)) {
-			if key == mgr.bindHosts[0] {
+			if key == "AdGuardHome" {
 				mgr.tlsCert = certificate
 			}
 			return certificate, nil
 		}
 		var sans []string
-		if key == mgr.bindHosts[0] {
+		if key == "AdGuardHome" {
 			sans = append(sans, mgr.extTLSConf.ServerName)
 			sans = append(sans, mgr.bindHosts...)
 		} else {
@@ -82,20 +83,35 @@ func (mgr *DefaultManager) myOnGetCertificate(
 }
 
 func (mgr *DefaultManager) generateServerCert(key string, sans []string) (*tls.Certificate, error) {
+	if mgr.interCert.NotAfter.Before(time.Now().UTC().Add(time.Hour * 24)) {
+		mgr.interCert, mgr.interKey, _ = generateIntermediate(strings.ReplaceAll(mgr.rootCert.Subject.CommonName, "Root", "Intermediate"), mgr.rootCert, mgr.rootKey.(crypto.Signer), time.Hour*24*32)
+	}
 	template, leafKey, err := newCert(key, x509util.DefaultLeafTemplate, sans, time.Hour*24*9)
 	if err != nil {
 		return nil, err
 	}
-	leafCert, err := x509util.CreateCertificate(template, mgr.rootCert, leafKey.Public(), mgr.rootKey.(crypto.Signer))
+	leafCert, err := x509util.CreateCertificate(template, mgr.interCert, leafKey.Public(), mgr.interKey.(crypto.Signer))
 	if err != nil {
 		return nil, err
 	}
 	tlsCert := &tls.Certificate{
-		Certificate: [][]byte{leafCert.Raw},
+		Certificate: [][]byte{leafCert.Raw, mgr.interCert.Raw},
 		PrivateKey:  leafKey,
 		Leaf:        leafCert,
 	}
 	return tlsCert, nil
+}
+
+func generateIntermediate(commonName string, rootCrt *x509.Certificate, rootKey crypto.Signer, lifetime time.Duration) (*x509.Certificate, crypto.Signer, error) {
+	template, signer, err := newCert(commonName, x509util.DefaultIntermediateTemplate, []string{}, lifetime)
+	if err != nil {
+		return nil, nil, err
+	}
+	intermediate, err := x509util.CreateCertificate(template, rootCrt, signer.Public(), rootKey)
+	if err != nil {
+		return nil, nil, err
+	}
+	return intermediate, signer, nil
 }
 
 func newCert(commonName, templateName string, sans []string, lifetime time.Duration) (cert *x509.Certificate, signer crypto.Signer, err error) {
