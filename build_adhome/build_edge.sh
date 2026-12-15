@@ -27,6 +27,8 @@ sudo sed -i '/GetCertificate:/ s/mgr\.onGetCertificate/mgr.myOnGetCertificate/g'
 
 sudo sed -i '/	err = validateCertificates(/c\	err = myValidateCertificates(' AdGuardHome/internal/aghtls/defaultmanager.go
 
+sudo sed -i '/		tlsConfProvider.RootCAs(),/c\		tlsConfProvider,' AdGuardHome/internal/aghtls/defaultmanager.go
+
 sudo sed -i '/"github.com\/miekg\/dns"/a\
 	"github.com/AdguardTeam/AdGuardHome/internal/transport"\
 ' AdGuardHome/internal/dnsforward/dnsforward.go
@@ -154,7 +156,7 @@ go clean -modcache
 
 mkdir build
 
-CHANNEL=(edge beta release)
+CHANNEL=(edge)
 for i in "${CHANNEL[@]}"; do
 	echo building for ${i}
 	version=$(wget -qO- -t1 -T2 "https://static.adtidy.org/adguardhome/${i}/version.json" | grep "version" | head -n 1 | awk -F ":" '{print $2}' | sed 's/\"//g;s/,//g;s/ //g')
