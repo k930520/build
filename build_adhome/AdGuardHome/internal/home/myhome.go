@@ -26,9 +26,9 @@ func (web *webAPI) myServeTLS(ctx context.Context) (next bool) {
 	web.httpsServer.server = &http.Server{
 		Handler:           hdlr,
 		TLSConfig:         web.tlsManager.TLSConfig(),
-		ReadTimeout:       web.conf.ReadTimeout,
-		ReadHeaderTimeout: web.conf.ReadHeaderTimeout,
-		WriteTimeout:      web.conf.WriteTimeout,
+		ReadTimeout:       web.conf.httpReadTimeout,
+		ReadHeaderTimeout: web.conf.httpReadHeaderTimeout,
+		WriteTimeout:      web.conf.httpWriteTimeout,
 		ErrorLog:          slog.NewLogLogger(logger.Handler(), slog.LevelError),
 	}
 
