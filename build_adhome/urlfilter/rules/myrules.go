@@ -9,8 +9,10 @@ import (
 )
 
 type TransportOpt struct {
-	Mode string
-	Args string
+	Mode      string
+	Args      string
+	URI       string
+	Whitelist bool
 }
 
 func (r *NetworkRule) IsMatchDNSTypeRewrittenCNAME() (ok bool) {
@@ -43,6 +45,14 @@ func setECSOptionHandler(r *NetworkRule, value string) (err error) {
 	return fmt.Errorf("unknown value: %q", value)
 }
 
+func setURIOptionHandler(b bool) optionHandler {
+	return func(r *NetworkRule, value string) (err error) {
+		r.TransportOpt.Whitelist = b
+		r.TransportOpt.URI = value
+		return nil
+	}
+}
+
 func setTransportOptionHandler(r *NetworkRule, value string) (err error) {
 	if value == "" {
 		r.TransportOpt = &TransportOpt{Mode: "auto"}
@@ -64,7 +74,7 @@ func setTransportOptionHandler(r *NetworkRule, value string) (err error) {
 		}
 	case 2:
 		switch strings.ToLower(parts[0]) {
-		case "mitm", "migration", "proxy":
+		case "mitm", "proxy":
 			r.TransportOpt = &TransportOpt{Mode: parts[0], Args: parts[1]}
 			return nil
 		default:
