@@ -7,6 +7,8 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"regexp"
+	"strings"
 	"sync"
 	"time"
 
@@ -29,6 +31,8 @@ type Rule struct {
 	Domain          string
 	Mode            string
 	Args            string
+	URI             string
+	Whitelist       bool
 	HasLookUpHTTPS  bool
 	ECH             []byte
 	IPv4            []net.IP
@@ -37,11 +41,12 @@ type Rule struct {
 }
 
 type Transport struct {
-	logger      *slog.Logger
-	mu          *sync.Mutex
-	rules       map[string]*Rule
-	h2Transport *http.Transport
-	h3Transport *http3.Transport
+	logger         *slog.Logger
+	mu             *sync.Mutex
+	rules          map[string]*Rule
+	proxyTransport *http.Transport
+	h2Transport    *http.Transport
+	h3Transport    *http3.Transport
 }
 
 func (t *Transport) RoundTrip(r *http.Request) (resp *http.Response, err error) {
@@ -52,11 +57,20 @@ func (t *Transport) RoundTrip(r *http.Request) (resp *http.Response, err error) 
 	}
 	t.logger.Info("host and mode", r.Host, matchRule.Mode)
 	switch matchRule.Mode {
-	case "mitm", "tls-rf", "proxy":
+	case "mitm", "tls-rf":
 		return t.h2Transport.RoundTrip(r)
 	case "quic":
 		return t.h3Transport.RoundTrip(r)
 	default:
+		mustCompile := regexp.MustCompile(`^` + strings.ReplaceAll(matchRule.URI, "*", ".*") + `$`)
+		if matchRule.Whitelist && strings.EqualFold(r.RequestURI, matchRule.URI) ||
+			!matchRule.Whitelist && !strings.Contains(matchRule.URI, "*") && !strings.EqualFold(r.RequestURI, matchRule.URI) ||
+			matchRule.Whitelist && mustCompile.MatchString(r.RequestURI) ||
+			!matchRule.Whitelist && !mustCompile.MatchString(r.RequestURI) {
+			if matchRule.Mode == "proxy" {
+				resp, err = t.proxyTransport.RoundTrip(r)
+			}
+		}
 		switch matchRule.ProtocolSupport {
 		case ProtocolHTTP2HTTP1:
 			resp, err = t.h2Transport.RoundTrip(r)
@@ -101,15 +115,36 @@ func NewTransport(l *slog.Logger) *Transport {
 		ExpectContinueTimeout: 1 * time.Second,
 	}
 	p := &Transport{
-		logger:      l.With(slogutil.KeyPrefix, "transport"),
-		mu:          &sync.Mutex{},
-		rules:       make(map[string]*Rule),
-		h2Transport: tr,
+		logger:         l.With(slogutil.KeyPrefix, "transport"),
+		mu:             &sync.Mutex{},
+		rules:          make(map[string]*Rule),
+		proxyTransport: tr.Clone(),
+		h2Transport:    tr.Clone(),
 		h3Transport: &http3.Transport{TLSClientConfig: &tls.Config{
 			MinVersion: tls.VersionTLS13,
 			MaxVersion: tls.VersionTLS13,
 			NextProtos: []string{"h3"},
 		}},
+	}
+
+	p.proxyTransport.DialTLSContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
+		logger := p.logger.With(slogutil.KeyPrefix, "proxy")
+		_, _, matchRule, err := p.GetMatch(addr, logger)
+		if err != nil {
+			logger.ErrorContext(ctx, addr, slogutil.KeyError, err)
+			return nil, err
+		}
+		dialer, err := proxy.SOCKS5(network, matchRule.Args, nil, proxy.Direct)
+		if err != nil {
+			logger.ErrorContext(ctx, "failed to create proxy dialer", slogutil.KeyError, err)
+			return nil, fmt.Errorf("failed to create proxy dialer: %w", err)
+		}
+		conn, err := dialer.Dial(network, addr)
+		if err != nil {
+			logger.ErrorContext(ctx, "failed to create proxy Conn", slogutil.KeyError, err)
+			return nil, fmt.Errorf("failed to create proxy Conn: %w", err)
+		}
+		return conn, err
 	}
 
 	p.h2Transport.DialTLSContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
@@ -120,19 +155,6 @@ func NewTransport(l *slog.Logger) *Transport {
 			return nil, err
 		}
 		rawConn, err := func() (net.Conn, error) {
-			if matchRule.Mode == "proxy" {
-				dialer, err := proxy.SOCKS5(network, matchRule.Args, nil, proxy.Direct)
-				if err != nil {
-					logger.ErrorContext(ctx, "failed to create proxy dialer", slogutil.KeyError, err)
-					return nil, fmt.Errorf("failed to create proxy dialer: %w", err)
-				}
-				conn, err := dialer.Dial(network, addr)
-				if err != nil {
-					logger.ErrorContext(ctx, "failed to create proxy Conn", slogutil.KeyError, err)
-					return nil, fmt.Errorf("failed to create proxy Conn: %w", err)
-				}
-				return conn, err
-			}
 			dialer := &net.Dialer{
 				Timeout: 10 * time.Second,
 				KeepAliveConfig: net.KeepAliveConfig{
@@ -142,7 +164,7 @@ func NewTransport(l *slog.Logger) *Transport {
 					Count:    3,
 				},
 			}
-			ips := append(matchRule.IPv6,matchRule.IPv4...)
+			ips := append(matchRule.IPv6, matchRule.IPv4...)
 			conn, err := staggeredRace(ctx, len(ips), 250*time.Millisecond,
 				func(rctx context.Context, idx int) (net.Conn, error) {
 					return dialer.DialContext(rctx, network, netutil.JoinHostPort(ips[idx].String(), port))
@@ -195,7 +217,7 @@ func NewTransport(l *slog.Logger) *Transport {
 			return nil, err
 		}
 		tlsCfg.EncryptedClientHelloConfigList = matchRule.ECH
-		ips := append(matchRule.IPv6,matchRule.IPv4...)
+		ips := append(matchRule.IPv6, matchRule.IPv4...)
 		conn, err := staggeredRace(ctx, len(ips), 250*time.Millisecond,
 			func(rctx context.Context, idx int) (*quic.Conn, error) {
 				return quic.DialAddrEarly(rctx, netutil.JoinHostPort(ips[idx].String(), port), tlsCfg, cfg)
