@@ -68,8 +68,7 @@ func (t *Transport) RoundTrip(r *http.Request) (resp *http.Response, err error) 
 			matchRule.Whitelist && mustCompile.MatchString(r.RequestURI) ||
 			!matchRule.Whitelist && !mustCompile.MatchString(r.RequestURI) {
 			if matchRule.Mode == "proxy" {
-				resp, err = t.proxyTransport.RoundTrip(r)
-				return resp, err
+				return t.proxyTransport.RoundTrip(r)
 			}
 		}
 		switch matchRule.ProtocolSupport {
