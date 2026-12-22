@@ -69,6 +69,7 @@ func (t *Transport) RoundTrip(r *http.Request) (resp *http.Response, err error) 
 			!matchRule.Whitelist && !mustCompile.MatchString(r.RequestURI) {
 			if matchRule.Mode == "proxy" {
 				resp, err = t.proxyTransport.RoundTrip(r)
+				return resp, err
 			}
 		}
 		switch matchRule.ProtocolSupport {
@@ -127,7 +128,7 @@ func NewTransport(l *slog.Logger) *Transport {
 		}},
 	}
 
-	p.proxyTransport.DialTLSContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
+	p.proxyTransport.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
 		logger := p.logger.With(slogutil.KeyPrefix, "proxy")
 		_, _, matchRule, err := p.GetMatch(addr, logger)
 		if err != nil {
