@@ -122,6 +122,8 @@ sudo sed -i '/		!r.matchDNSType(req.DNSType),/c\		!r.myMatchDNSType(req.DNSType)
 
 sudo sed -i '/"respgeo": setRespGeoOptionHandler,/a\
 	"ecs":       setECSOptionHandler,\
+	"uri":       setURIOptionHandler(true),\
+	"~uri":      setURIOptionHandler(false),\
 	"transport": setTransportOptionHandler,\
 ' /home/runner/go/pkg/mod/github.com/\!adguard\!team/$urlfilter/rules/network.go
 
