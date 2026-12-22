@@ -147,6 +147,8 @@ func (s *Server) setTransport(ctx context.Context, l *slog.Logger, dctx *dnsCont
 				}
 				host = strings.TrimSuffix(host, ".")
 				rule := s.transport.GetMatchRule(host, false)
+				rule.URI = dctx.result.TransportOpt.URI
+				rule.Whitelist = dctx.result.TransportOpt.Whitelist
 				switch pctx.Res.Question[0].Qtype {
 				case dns.TypeA:
 					rule.IPv4 = make([]net.IP, 0)
@@ -164,7 +166,7 @@ func (s *Server) setTransport(ctx context.Context, l *slog.Logger, dctx *dnsCont
 					}
 				}
 				switch mode := dctx.result.TransportOpt.Mode; mode {
-				case "mitm", "migration", "proxy":
+				case "mitm", "proxy":
 					rule.Args = ""
 					rule.Mode, rule.Args = mode, dctx.result.TransportOpt.Args
 				default:
