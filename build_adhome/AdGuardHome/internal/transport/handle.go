@@ -22,7 +22,7 @@ func (t *Transport) HandleRequest(w http.ResponseWriter, r *http.Request) {
 		resp, err = t.RoundTrip(r)
 		if err != nil {
 			if strings.Contains(err.Error(), "EOF") || strings.Contains(err.Error(), "MAC") {
-				resp, err = t.RoundTrip(r)
+				resp, err = t.RoundTrip(r.Clone(context.Background()))
 			}
 			if err != nil {
 				logger.ErrorContext(r.Context(), "transport roundtrip is failed", slogutil.KeyError, err)
