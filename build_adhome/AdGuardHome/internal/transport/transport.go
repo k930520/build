@@ -119,12 +119,11 @@ func (t *Transport) auto(r *http.Request, matchRule *Rule) (*http.Response, erro
 func NewTransport(l *slog.Logger) *Transport {
 	tr := &http.Transport{
 		ForceAttemptHTTP2:     true,
-		MaxIdleConns:          60,
-		MaxIdleConnsPerHost:   2,
-		MaxConnsPerHost:       3,
+		MaxIdleConns:          20,
+		MaxIdleConnsPerHost:   1,
+		MaxConnsPerHost:       2,
 		IdleConnTimeout:       30 * time.Second,
 		ResponseHeaderTimeout: 60 * time.Second,
-		ExpectContinueTimeout: 1 * time.Second,
 	}
 	p := &Transport{
 		logger:         l.With(slogutil.KeyPrefix, "transport"),
