@@ -5,6 +5,7 @@ import (
 	"context"
 	"io"
 	"net/http"
+	"regexp"
 	"strings"
 
 	"github.com/AdguardTeam/golibs/logutil/slogutil"
@@ -12,6 +13,10 @@ import (
 
 func (t *Transport) HandleRequest(w http.ResponseWriter, r *http.Request) {
 	logger := t.logger.With(slogutil.KeyPrefix, "handle")
+	if regex := regexp.MustCompile(`/releases/(?:latest/)?download/`); r.Host == "github.com" && (strings.Contains(r.RequestURI, "/archive/refs/") || regex.MatchString(r.RequestURI)) {
+		http.Redirect(w, r, "https://gh-proxy.org/"+r.URL.String(), http.StatusFound)
+		return
+	}
 	resp := &http.Response{}
 	var err error
 	if strings.Contains(r.RequestURI, "/service/api/v2/posts/") && strings.EqualFold(r.RequestURI, t.cache.key) {
