@@ -71,13 +71,13 @@ func (t *Transport) RoundTrip(r *http.Request) (resp *http.Response, err error) 
 		if matchRule.Mode == "proxy" {
 			for _, uri := range matchRule.URI {
 				if uri = strings.Trim(uri, " "); uri != "" {
-					mustCompile := regexp.MustCompile(`^` + strings.ReplaceAll(uri, "*", ".*") + `$`)
+					regex := regexp.MustCompile(`^` + strings.ReplaceAll(uri, "*", ".*") + `$`)
 					if matchRule.Whitelist {
-						if strings.EqualFold(r.RequestURI, uri) || mustCompile.MatchString(r.RequestURI) {
+						if strings.EqualFold(r.RequestURI, uri) || regex.MatchString(r.RequestURI) {
 							return t.proxyTransport.RoundTrip(r.Clone(context.Background()))
 						}
 					} else {
-						if strings.EqualFold(r.RequestURI, uri) || mustCompile.MatchString(r.RequestURI) {
+						if strings.EqualFold(r.RequestURI, uri) || regex.MatchString(r.RequestURI) {
 							return t.auto(r, matchRule)
 						}
 					}
