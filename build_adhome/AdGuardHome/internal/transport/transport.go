@@ -31,7 +31,7 @@ type Rule struct {
 	Domain          string
 	Mode            string
 	Args            string
-	URI             string
+	URI             []string
 	Whitelist       bool
 	HasLookUpHTTPS  bool
 	ECH             []byte
@@ -40,9 +40,16 @@ type Rule struct {
 	ProtocolSupport Protocol
 }
 
+type cachedResponse struct {
+	key    string
+	body   []byte
+	header http.Header
+}
+
 type Transport struct {
 	logger         *slog.Logger
 	mu             *sync.Mutex
+	cache          *cachedResponse
 	rules          map[string]*Rule
 	proxyTransport *http.Transport
 	h2Transport    *http.Transport
@@ -55,68 +62,74 @@ func (t *Transport) RoundTrip(r *http.Request) (resp *http.Response, err error) 
 		t.logger.ErrorContext(r.Context(), r.Host, slogutil.KeyError, fmt.Errorf("rule not found"))
 		return nil, fmt.Errorf("%q rule not found", r.Host)
 	}
-	t.logger.Info("host and mode", r.Host, matchRule.Mode)
 	switch matchRule.Mode {
 	case "mitm", "tls-rf":
 		return t.h2Transport.RoundTrip(r)
 	case "quic":
 		return t.h3Transport.RoundTrip(r)
 	default:
-		mustCompile := regexp.MustCompile(`^` + strings.ReplaceAll(matchRule.URI, "*", ".*") + `$`)
-		if matchRule.Whitelist && strings.EqualFold(r.RequestURI, matchRule.URI) ||
-			!matchRule.Whitelist && !strings.Contains(matchRule.URI, "*") && !strings.EqualFold(r.RequestURI, matchRule.URI) ||
-			matchRule.Whitelist && mustCompile.MatchString(r.RequestURI) ||
-			!matchRule.Whitelist && !mustCompile.MatchString(r.RequestURI) {
-			if matchRule.Mode == "proxy" {
-				return t.proxyTransport.RoundTrip(r)
-			}
-		}
-		switch matchRule.ProtocolSupport {
-		case ProtocolHTTP2HTTP1:
-			resp, err = t.h2Transport.RoundTrip(r)
-		case ProtocolHTTP3:
-			resp, err = t.h3Transport.RoundTrip(r.Clone(r.Context()))
-			if err != nil {
-				resp, err = t.h2Transport.RoundTrip(r.Clone(r.Context()))
-			}
-		case ProtocolAuto:
-			resp, err = t.h3Transport.RoundTrip(r.Clone(r.Context()))
-			if err == nil {
-				matchRule.ProtocolSupport = ProtocolHTTP3
-			} else {
-				resp, err = t.h2Transport.RoundTrip(r.Clone(r.Context()))
-				if err == nil {
-					matchRule.ProtocolSupport = ProtocolHTTP2HTTP1
+		if matchRule.Mode == "proxy" {
+			for _, uri := range matchRule.URI {
+				if uri = strings.Trim(uri, " "); uri != "" {
+					mustCompile := regexp.MustCompile(`^` + strings.ReplaceAll(uri, "*", ".*") + `$`)
+					if matchRule.Whitelist {
+						if strings.EqualFold(r.RequestURI, uri) || mustCompile.MatchString(r.RequestURI) {
+							return t.proxyTransport.RoundTrip(r.Clone(context.Background()))
+						}
+					} else {
+						if strings.EqualFold(r.RequestURI, uri) || mustCompile.MatchString(r.RequestURI) {
+							return t.auto(r, matchRule)
+						}
+					}
 				}
 			}
+			if !matchRule.Whitelist {
+				return t.proxyTransport.RoundTrip(r.Clone(context.Background()))
+			}
 		}
-		return resp, err
+		return t.auto(r, matchRule)
 	}
+}
+
+func (t *Transport) auto(r *http.Request, matchRule *Rule) (*http.Response, error) {
+	var resp *http.Response
+	var err error
+	switch matchRule.ProtocolSupport {
+	case ProtocolHTTP2HTTP1:
+		resp, err = t.h2Transport.RoundTrip(r)
+	case ProtocolHTTP3:
+		resp, err = t.h3Transport.RoundTrip(r.Clone(context.Background()))
+		if err != nil {
+			resp, err = t.h2Transport.RoundTrip(r.Clone(context.Background()))
+		}
+	case ProtocolAuto:
+		resp, err = t.h3Transport.RoundTrip(r.Clone(context.Background()))
+		if err == nil {
+			matchRule.ProtocolSupport = ProtocolHTTP3
+		} else {
+			resp, err = t.h2Transport.RoundTrip(r.Clone(context.Background()))
+			if err == nil {
+				matchRule.ProtocolSupport = ProtocolHTTP2HTTP1
+			}
+		}
+	}
+	return resp, err
 }
 
 func NewTransport(l *slog.Logger) *Transport {
 	tr := &http.Transport{
-		DialContext: (&net.Dialer{
-			Timeout: 10 * time.Second,
-			KeepAliveConfig: net.KeepAliveConfig{
-				Enable:   true,
-				Idle:     30 * time.Second,
-				Interval: 10 * time.Second,
-				Count:    3,
-			},
-		}).DialContext,
 		ForceAttemptHTTP2:     true,
 		MaxIdleConns:          60,
-		MaxIdleConnsPerHost:   3,
-		MaxConnsPerHost:       6,
-		IdleConnTimeout:       60 * time.Second,
-		TLSHandshakeTimeout:   10 * time.Second,
-		ResponseHeaderTimeout: 10 * time.Second,
+		MaxIdleConnsPerHost:   2,
+		MaxConnsPerHost:       3,
+		IdleConnTimeout:       30 * time.Second,
+		ResponseHeaderTimeout: 60 * time.Second,
 		ExpectContinueTimeout: 1 * time.Second,
 	}
 	p := &Transport{
 		logger:         l.With(slogutil.KeyPrefix, "transport"),
 		mu:             &sync.Mutex{},
+		cache:          &cachedResponse{},
 		rules:          make(map[string]*Rule),
 		proxyTransport: tr.Clone(),
 		h2Transport:    tr.Clone(),
@@ -134,6 +147,7 @@ func NewTransport(l *slog.Logger) *Transport {
 			logger.ErrorContext(ctx, addr, slogutil.KeyError, err)
 			return nil, err
 		}
+		logger.Info("host and mode", matchRule.Domain, matchRule.Mode)
 		dialer, err := proxy.SOCKS5(network, matchRule.Args, nil, proxy.Direct)
 		if err != nil {
 			logger.ErrorContext(ctx, "failed to create proxy dialer", slogutil.KeyError, err)
@@ -154,9 +168,9 @@ func NewTransport(l *slog.Logger) *Transport {
 			logger.ErrorContext(ctx, addr, slogutil.KeyError, err)
 			return nil, err
 		}
+		logger.Info("host and mode", matchRule.Domain, matchRule.Mode)
 		rawConn, err := func() (net.Conn, error) {
 			dialer := &net.Dialer{
-				Timeout: 10 * time.Second,
 				KeepAliveConfig: net.KeepAliveConfig{
 					Enable:   true,
 					Idle:     30 * time.Second,
@@ -216,8 +230,9 @@ func NewTransport(l *slog.Logger) *Transport {
 			logger.ErrorContext(ctx, addr, slogutil.KeyError, err)
 			return nil, err
 		}
-		tlsCfg.EncryptedClientHelloConfigList = matchRule.ECH
+		logger.Info("host and mode", matchRule.Domain, matchRule.Mode)
 		ips := append(matchRule.IPv6, matchRule.IPv4...)
+		tlsCfg.EncryptedClientHelloConfigList = matchRule.ECH
 		conn, err := staggeredRace(ctx, len(ips), 250*time.Millisecond,
 			func(rctx context.Context, idx int) (*quic.Conn, error) {
 				return quic.DialAddrEarly(rctx, netutil.JoinHostPort(ips[idx].String(), port), tlsCfg, cfg)
