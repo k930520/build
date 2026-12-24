@@ -11,7 +11,7 @@ import (
 type TransportOpt struct {
 	Mode      string
 	Args      string
-	URI       string
+	URI       []string
 	Whitelist bool
 }
 
@@ -48,7 +48,7 @@ func setECSOptionHandler(r *NetworkRule, value string) (err error) {
 func setURIOptionHandler(b bool) optionHandler {
 	return func(r *NetworkRule, value string) (err error) {
 		r.TransportOpt.Whitelist = b
-		r.TransportOpt.URI = value
+		r.TransportOpt.URI = strings.Split(value, ";")
 		return nil
 	}
 }
