@@ -2,7 +2,6 @@ package transport
 
 import (
 	"bytes"
-	"context"
 	"io"
 	"net/http"
 	"regexp"
@@ -13,7 +12,7 @@ import (
 
 func (t *Transport) HandleRequest(w http.ResponseWriter, r *http.Request) {
 	logger := t.logger.With(slogutil.KeyPrefix, "handle")
-	if regex := regexp.MustCompile(`/releases/(?:latest/)?download/`); r.Host == "github.com" && (strings.Contains(r.RequestURI, "/archive/") || regex.MatchString(r.RequestURI)) {
+	if regex := regexp.MustCompile(`^https://github\.com/([^/]+)/([^/]+)/(?:releases|archive)/.*$`); r.Host == "github.com" && regex.MatchString(r.URL.String()) {
 		http.Redirect(w, r, "https://gh-proxy.org/"+r.URL.String(), http.StatusFound)
 		return
 	}
@@ -27,9 +26,7 @@ func (t *Transport) HandleRequest(w http.ResponseWriter, r *http.Request) {
 	} else {
 		resp, err = t.RoundTrip(r)
 		if err != nil {
-			if strings.Contains(err.Error(), "EOF") || strings.Contains(err.Error(), "MAC") {
-				resp, err = t.RoundTrip(r.Clone(context.Background()))
-			}
+			resp, err = t.RoundTrip(r.Clone(r.Context()))
 			if err != nil {
 				logger.ErrorContext(r.Context(), "transport roundtrip is failed", slogutil.KeyError, err)
 				http.Error(w, err.Error(), http.StatusInternalServerError)
