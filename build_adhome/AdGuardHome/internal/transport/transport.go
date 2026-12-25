@@ -74,7 +74,7 @@ func (t *Transport) RoundTrip(r *http.Request) (resp *http.Response, err error) 
 					regex := regexp.MustCompile(`^` + strings.ReplaceAll(uri, "*", ".*") + `$`)
 					if matchRule.Whitelist {
 						if strings.EqualFold(r.RequestURI, uri) || regex.MatchString(r.RequestURI) {
-							return t.proxyTransport.RoundTrip(r.Clone(context.Background()))
+							return t.proxyTransport.RoundTrip(r)
 						}
 					} else {
 						if strings.EqualFold(r.RequestURI, uri) || regex.MatchString(r.RequestURI) {
@@ -84,7 +84,7 @@ func (t *Transport) RoundTrip(r *http.Request) (resp *http.Response, err error) 
 				}
 			}
 			if !matchRule.Whitelist {
-				return t.proxyTransport.RoundTrip(r.Clone(context.Background()))
+				return t.proxyTransport.RoundTrip(r)
 			}
 		}
 		return t.auto(r, matchRule)
@@ -98,16 +98,16 @@ func (t *Transport) auto(r *http.Request, matchRule *Rule) (*http.Response, erro
 	case ProtocolHTTP2HTTP1:
 		resp, err = t.h2Transport.RoundTrip(r)
 	case ProtocolHTTP3:
-		resp, err = t.h3Transport.RoundTrip(r.Clone(context.Background()))
+		resp, err = t.h3Transport.RoundTrip(r)
 		if err != nil {
-			resp, err = t.h2Transport.RoundTrip(r.Clone(context.Background()))
+			resp, err = t.h2Transport.RoundTrip(r.Clone(r.Context()))
 		}
 	case ProtocolAuto:
-		resp, err = t.h3Transport.RoundTrip(r.Clone(context.Background()))
+		resp, err = t.h3Transport.RoundTrip(r)
 		if err == nil {
 			matchRule.ProtocolSupport = ProtocolHTTP3
 		} else {
-			resp, err = t.h2Transport.RoundTrip(r.Clone(context.Background()))
+			resp, err = t.h2Transport.RoundTrip(r.Clone(r.Context()))
 			if err == nil {
 				matchRule.ProtocolSupport = ProtocolHTTP2HTTP1
 			}
