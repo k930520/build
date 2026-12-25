@@ -12,7 +12,7 @@ import (
 
 func (t *Transport) HandleRequest(w http.ResponseWriter, r *http.Request) {
 	logger := t.logger.With(slogutil.KeyPrefix, "handle")
-	if regex := regexp.MustCompile(`^https://github\.com/([^/]+)/([^/]+)/(?:releases|archive)/.*$`); r.Host == "github.com" && regex.MatchString(r.URL.String()) {
+	if regex := regexp.MustCompile(`^https://github\.com/([^/]+)/([^/]+)/(?:releases/(?:download/([^/]+)/|latest/download/)(.*)|archive/(.*))$`); r.Host == "github.com" && regex.MatchString(r.URL.String()) {
 		http.Redirect(w, r, "https://gh-proxy.org/"+r.URL.String(), http.StatusFound)
 		return
 	}
