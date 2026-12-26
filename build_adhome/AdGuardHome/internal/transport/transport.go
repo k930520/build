@@ -188,7 +188,7 @@ func NewTransport(l *slog.Logger) *Transport {
 				logger.ErrorContext(ctx, "failed to create Conn", slogutil.KeyError, err)
 				return nil, fmt.Errorf("failed to create Conn: %w", err)
 			}
-			if len(matchRule.ECH) > 0 {
+			if len(matchRule.ECH) > 0 || matchRule.Mode == "mitm" {
 				return conn, err
 			}
 			return &recordHandshakeFragConn{
@@ -200,11 +200,14 @@ func NewTransport(l *slog.Logger) *Transport {
 		}
 		logger.Info("Conn remote network address", host, rawConn.RemoteAddr().String())
 		tlsConfig := &tls.Config{
-			ServerName:                     host,
-			MinVersion:                     tls.VersionTLS12,
-			MaxVersion:                     tls.VersionTLS13,
-			NextProtos:                     []string{"h2", "http/1.1"},
-			EncryptedClientHelloConfigList: matchRule.ECH,
+			ServerName: host,
+			MinVersion: tls.VersionTLS12,
+			MaxVersion: tls.VersionTLS13,
+			NextProtos: []string{"h2", "http/1.1"},
+		}
+		if len(matchRule.ECH) > 0 && matchRule.Mode != "mitm" {
+			tlsConfig.MinVersion = tls.VersionTLS13
+			tlsConfig.EncryptedClientHelloConfigList = matchRule.ECH
 		}
 		if matchRule.Mode == "mitm" && matchRule.Args != host {
 			tlsConfig.ServerName = matchRule.Args
