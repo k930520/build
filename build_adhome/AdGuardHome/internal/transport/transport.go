@@ -201,7 +201,7 @@ func NewTransport(l *slog.Logger) *Transport {
 		logger.Info("Conn remote network address", host, rawConn.RemoteAddr().String())
 		tlsConfig := &tls.Config{
 			ServerName:                     host,
-			MinVersion:                     tls.VersionTLS13,
+			MinVersion:                     tls.VersionTLS12,
 			MaxVersion:                     tls.VersionTLS13,
 			NextProtos:                     []string{"h2", "http/1.1"},
 			EncryptedClientHelloConfigList: matchRule.ECH,
