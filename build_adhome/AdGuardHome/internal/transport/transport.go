@@ -33,7 +33,6 @@ type Rule struct {
 	Args            string
 	URI             []string
 	Whitelist       bool
-	HasLookUpHTTPS  bool
 	ECH             []byte
 	IPv4            []net.IP
 	IPv6            []net.IP
@@ -78,7 +77,7 @@ func (t *Transport) RoundTrip(r *http.Request) (resp *http.Response, err error) 
 						}
 					} else {
 						if strings.EqualFold(r.RequestURI, uri) || regex.MatchString(r.RequestURI) {
-							return t.auto(r, matchRule)
+							return t.autoProtocol(r, matchRule)
 						}
 					}
 				}
@@ -87,11 +86,11 @@ func (t *Transport) RoundTrip(r *http.Request) (resp *http.Response, err error) 
 				return t.proxyTransport.RoundTrip(r)
 			}
 		}
-		return t.auto(r, matchRule)
+		return t.autoProtocol(r, matchRule)
 	}
 }
 
-func (t *Transport) auto(r *http.Request, matchRule *Rule) (*http.Response, error) {
+func (t *Transport) autoProtocol(r *http.Request, matchRule *Rule) (*http.Response, error) {
 	var resp *http.Response
 	var err error
 	switch matchRule.ProtocolSupport {
