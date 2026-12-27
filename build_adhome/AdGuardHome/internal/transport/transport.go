@@ -32,11 +32,12 @@ type Rule struct {
 	Mode            string
 	Args            string
 	URI             []string
-	Whitelist       bool
-	ECH             []byte
 	IPv4            []net.IP
 	IPv6            []net.IP
 	ProtocolSupport Protocol
+	Whitelist       bool
+	HasLookUpHTTPS  bool
+	HasECH          bool
 }
 
 type cachedResponse struct {
@@ -46,13 +47,25 @@ type cachedResponse struct {
 }
 
 type Transport struct {
-	logger         *slog.Logger
-	mu             *sync.Mutex
-	cache          *cachedResponse
-	rules          map[string]*Rule
-	proxyTransport *http.Transport
-	h2Transport    *http.Transport
-	h3Transport    *http3.Transport
+	logger         *slog.Logger     // 日志
+	mu             *sync.Mutex      // 锁
+	cache          *cachedResponse  // 缓存
+	rules          map[string]*Rule // 规则映射
+	ech            []byte           // ECH 数据
+	proxyTransport *http.Transport  // 代理
+	h2Transport    *http.Transport  // HTTP/2
+	h3Transport    *http3.Transport // HTTP/3
+}
+
+func (t *Transport) Ech() []byte {
+	return t.ech
+}
+
+func (t *Transport) SetEch(ech []byte) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+
+	t.ech = ech
 }
 
 func (t *Transport) RoundTrip(r *http.Request) (resp *http.Response, err error) {
@@ -128,6 +141,7 @@ func NewTransport(l *slog.Logger) *Transport {
 		logger:         l.With(slogutil.KeyPrefix, "transport"),
 		mu:             &sync.Mutex{},
 		cache:          &cachedResponse{},
+		ech:            make([]byte, 0),
 		rules:          make(map[string]*Rule),
 		proxyTransport: tr.Clone(),
 		h2Transport:    tr.Clone(),
@@ -187,7 +201,7 @@ func NewTransport(l *slog.Logger) *Transport {
 				logger.ErrorContext(ctx, "failed to create Conn", slogutil.KeyError, err)
 				return nil, fmt.Errorf("failed to create Conn: %w", err)
 			}
-			if len(matchRule.ECH) > 0 || matchRule.Mode == "mitm" {
+			if matchRule.HasECH || matchRule.Mode == "mitm" {
 				return conn, err
 			}
 			return &recordHandshakeFragConn{
@@ -204,9 +218,9 @@ func NewTransport(l *slog.Logger) *Transport {
 			MaxVersion: tls.VersionTLS13,
 			NextProtos: []string{"h2", "http/1.1"},
 		}
-		if len(matchRule.ECH) > 0 && matchRule.Mode != "mitm" {
+		if matchRule.HasECH && matchRule.Mode != "mitm" {
 			tlsConfig.MinVersion = tls.VersionTLS13
-			tlsConfig.EncryptedClientHelloConfigList = matchRule.ECH
+			tlsConfig.EncryptedClientHelloConfigList = p.ech
 		}
 		if matchRule.Mode == "mitm" && matchRule.Args != host {
 			tlsConfig.ServerName = matchRule.Args
@@ -233,7 +247,9 @@ func NewTransport(l *slog.Logger) *Transport {
 		}
 		logger.Info("host and mode", matchRule.Domain, matchRule.Mode)
 		ips := append(matchRule.IPv6, matchRule.IPv4...)
-		tlsCfg.EncryptedClientHelloConfigList = matchRule.ECH
+		if matchRule.HasECH {
+			tlsCfg.EncryptedClientHelloConfigList = p.ech
+		}
 		conn, err := staggeredRace(ctx, len(ips), 250*time.Millisecond,
 			func(rctx context.Context, idx int) (*quic.Conn, error) {
 				return quic.DialAddrEarly(rctx, netutil.JoinHostPort(ips[idx].String(), port), tlsCfg, cfg)
