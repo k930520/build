@@ -62,7 +62,7 @@ func setTransportOptionHandler(r *NetworkRule, value string) (err error) {
 	switch len(parts) {
 	case 1:
 		switch strings.ToLower(value) {
-		case "direct", "mitm", "ech", "quic", "tls-rf", "auto":
+		case "direct", "mitm", "quic", "tls-rf", "auto":
 			r.TransportOpt = &TransportOpt{Mode: value}
 			return nil
 		default:
