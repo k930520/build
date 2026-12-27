@@ -26,13 +26,11 @@ func (c *recordHandshakeFragConn) Write(b []byte) (int, error) {
 			serverName := hello.ServerName
 			serverNameStartIndex := bytes.Index(b, []byte(serverName))
 			if serverNameStartIndex >= recordHeaderLen {
-				//header := make([]byte, recordHeaderLen)
-				//header[0] = recordTypeHandshake
-				//vers := tls.VersionTLS13
-				//header[1] = byte(vers >> 8)
-				//header[2] = byte(vers)
 				suffix, _ := publicsuffix.PublicSuffix(serverName)
-				i := len(serverName) - len(suffix) - 1
+				i := 0
+				if len(serverName) > len(suffix) {
+					i = len(serverName) - len(suffix) - 1
+				}
 				eTLDStartIndex := i + serverNameStartIndex
 				eSLDStartIndex := strings.LastIndex(serverName[:i], ".") + serverNameStartIndex
 				helloBytes := make([]byte, 0)
