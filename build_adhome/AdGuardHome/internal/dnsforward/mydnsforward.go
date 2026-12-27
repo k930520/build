@@ -172,36 +172,35 @@ func (s *Server) setTransport(ctx context.Context, l *slog.Logger, dctx *dnsCont
 				default:
 					rule.Args = ""
 					rule.Mode = mode
-					if !rule.HasLookUpHTTPS || rule.ECH != nil {
-						qtype := pctx.Req.Question[0].Qtype
-						pctx.Req.Question[0].Qtype = dns.TypeHTTPS
-						pctx.Res = nil
-						if s.processUpstream(ctx, l, dctx) == resultCodeSuccess {
-							l.DebugContext(
-								ctx,
-								"processing upstream success",
-								"host", host,
-								"question", dns.TypeHTTPS,
-							)
-							rule.HasLookUpHTTPS = true
-							for _, rr := range pctx.Res.Answer {
-								if https, ok := rr.(*dns.HTTPS); ok {
-									for _, opt := range https.Value {
-										if alpn, ok := opt.(*dns.SVCBAlpn); ok {
-											if slices.Contains(alpn.Alpn, "h3") {
-												rule.ProtocolSupport = transport.ProtocolHTTP3
-											}
-										}
-										if ech, ok := opt.(*dns.SVCBECHConfig); ok {
-											rule.ECH = ech.ECH
+
+					qtype := pctx.Req.Question[0].Qtype
+					pctx.Req.Question[0].Qtype = dns.TypeHTTPS
+					pctx.Res = nil
+					if s.processUpstream(ctx, l, dctx) == resultCodeSuccess {
+						l.DebugContext(
+							ctx,
+							"processing upstream success",
+							"host", host,
+							"question", dns.TypeHTTPS,
+						)
+						for _, rr := range pctx.Res.Answer {
+							if https, ok := rr.(*dns.HTTPS); ok {
+								for _, opt := range https.Value {
+									if alpn, ok := opt.(*dns.SVCBAlpn); ok {
+										if slices.Contains(alpn.Alpn, "h3") {
+											rule.ProtocolSupport = transport.ProtocolHTTP3
 										}
 									}
-									break
+									if ech, ok := opt.(*dns.SVCBECHConfig); ok {
+										rule.ECH = ech.ECH
+									}
 								}
+								break
 							}
 						}
-						pctx.Req.Question[0].Qtype = qtype
 					}
+					pctx.Req.Question[0].Qtype = qtype
+
 				}
 				l.DebugContext(
 					ctx,
