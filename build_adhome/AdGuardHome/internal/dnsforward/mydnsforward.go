@@ -173,39 +173,39 @@ func (s *Server) setTransport(ctx context.Context, l *slog.Logger, dctx *dnsCont
 					rule.Args = ""
 					rule.Mode = mode
 
-					if mode != "tls-rf" {
-						if !rule.HasLookUpHTTPS || rule.Domain != host {
-							qtype := pctx.Req.Question[0].Qtype
-							pctx.Req.Question[0].Qtype = dns.TypeHTTPS
-							pctx.Res = nil
-							if s.processUpstream(ctx, l, dctx) == resultCodeSuccess {
-								l.DebugContext(
-									ctx,
-									"processing upstream success",
-									"host", host,
-									"question", dns.TypeHTTPS,
-								)
-								rule.HasLookUpHTTPS = true
-								rule.HasECH = false
-								for _, rr := range pctx.Res.Answer {
-									if https, ok := rr.(*dns.HTTPS); ok {
-										for _, opt := range https.Value {
-											if alpn, ok := opt.(*dns.SVCBAlpn); ok {
-												if slices.Contains(alpn.Alpn, "h3") {
-													rule.ProtocolSupport = transport.ProtocolHTTP3
-												}
-											}
-											if ech, ok := opt.(*dns.SVCBECHConfig); ok {
-												s.transport.SetEch(ech.ECH)
-												rule.HasECH = true
+					if mode != "tls-rf" && (!rule.HasLookUpHTTPS || rule.Domain != pctx.Res.Question[0].Name) {
+						qtype := pctx.Req.Question[0].Qtype
+						pctx.Req.Question[0].Qtype = dns.TypeHTTPS
+						pctx.Res = nil
+						if s.processUpstream(ctx, l, dctx) == resultCodeSuccess {
+							l.DebugContext(
+								ctx,
+								"processing upstream success",
+								"host", host,
+								"question", dns.TypeHTTPS,
+							)
+							rule.Domain = pctx.Res.Question[0].Name
+							rule.ProtocolSupport = transport.ProtocolAuto
+							rule.HasLookUpHTTPS = true
+							rule.HasECH = false
+							for _, rr := range pctx.Res.Answer {
+								if https, ok := rr.(*dns.HTTPS); ok {
+									for _, opt := range https.Value {
+										if alpn, ok := opt.(*dns.SVCBAlpn); ok {
+											if slices.Contains(alpn.Alpn, "h3") {
+												rule.ProtocolSupport = transport.ProtocolHTTP3
 											}
 										}
-										break
+										if ech, ok := opt.(*dns.SVCBECHConfig); ok {
+											s.transport.SetEch(ech.ECH)
+											rule.HasECH = true
+										}
 									}
+									break
 								}
 							}
-							pctx.Req.Question[0].Qtype = qtype
 						}
+						pctx.Req.Question[0].Qtype = qtype
 					}
 				}
 				l.DebugContext(
