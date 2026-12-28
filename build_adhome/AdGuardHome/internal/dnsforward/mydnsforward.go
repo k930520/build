@@ -135,7 +135,7 @@ func (s *Server) setTransport(ctx context.Context, l *slog.Logger, dctx *dnsCont
 					l.DebugContext(
 						ctx,
 						"processing upstream success",
-						"host", pctx.Res.Question[0].Name,
+						"host", pctx.Req.Question[0].Name,
 						"question", pctx.Req.Question[0].Qtype,
 					)
 				}
@@ -172,40 +172,16 @@ func (s *Server) setTransport(ctx context.Context, l *slog.Logger, dctx *dnsCont
 				default:
 					rule.Args = ""
 					rule.Mode = mode
-
-					if mode != "tls-rf" && (!rule.HasLookUpHTTPS || rule.Domain != pctx.Res.Question[0].Name) {
-						qtype := pctx.Req.Question[0].Qtype
-						pctx.Req.Question[0].Qtype = dns.TypeHTTPS
-						pctx.Res = nil
-						if s.processUpstream(ctx, l, dctx) == resultCodeSuccess {
-							l.DebugContext(
-								ctx,
-								"processing upstream success",
-								"host", host,
-								"question", dns.TypeHTTPS,
-							)
-							rule.Domain = pctx.Res.Question[0].Name
-							rule.ProtocolSupport = transport.ProtocolAuto
-							rule.HasLookUpHTTPS = true
-							rule.HasECH = false
-							for _, rr := range pctx.Res.Answer {
-								if https, ok := rr.(*dns.HTTPS); ok {
-									for _, opt := range https.Value {
-										if alpn, ok := opt.(*dns.SVCBAlpn); ok {
-											if slices.Contains(alpn.Alpn, "h3") {
-												rule.ProtocolSupport = transport.ProtocolHTTP3
-											}
-										}
-										if ech, ok := opt.(*dns.SVCBECHConfig); ok {
-											s.transport.SetEch(ech.ECH)
-											rule.HasECH = true
-										}
-									}
-									break
-								}
-							}
+					if rule.Mode != "tls-rf" && (!rule.HasLookUpHTTPS || rule.Domain != dctx.proxyCtx.Req.Question[0].Name) {
+						d := &dnsContext{
+							proxyCtx: &proxy.DNSContext{
+								Proto: proxy.ProtoUDP,
+								Req:   (&dns.Msg{}).SetQuestion(dctx.proxyCtx.Req.Question[0].Name, dns.TypeHTTPS),
+								Addr:  dctx.proxyCtx.Addr,
+							},
+							startTime: time.Now(),
 						}
-						pctx.Req.Question[0].Qtype = qtype
+						s.lookUpHTTPS(ctx, l, d, rule, host)
 					}
 				}
 				l.DebugContext(
@@ -226,7 +202,8 @@ func (s *Server) setTransport(ctx context.Context, l *slog.Logger, dctx *dnsCont
 }
 
 func (s *Server) HandleRequest(w http.ResponseWriter, r *http.Request) {
-	if matchRule := s.transport.GetMatchRule(r.Host, true); matchRule == nil {
+	matchRule := s.transport.GetMatchRule(r.Host, true)
+	if matchRule == nil {
 		ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
 		defer cancel()
 		ch := make(chan resultCode, 2)
@@ -242,6 +219,20 @@ func (s *Server) HandleRequest(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
+	if matchRule.HasLookUpHTTPS && matchRule.HasECH {
+		addr, _ := netip.ParseAddrPort(r.RemoteAddr)
+		d := &dnsContext{
+			proxyCtx: &proxy.DNSContext{
+				Proto: proxy.ProtoUDP,
+				Req:   (&dns.Msg{}).SetQuestion(matchRule.Domain, dns.TypeHTTPS),
+				Addr:  addr,
+			},
+			startTime: time.Now(),
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
+		defer cancel()
+		s.lookUpHTTPS(ctx, s.logger, d, matchRule, r.Host)
+	}
 	if r.URL.Host == "" {
 		r.URL.Host = r.Host
 	}
@@ -251,6 +242,38 @@ func (s *Server) HandleRequest(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	s.transport.HandleRequest(w, r)
+}
+
+func (s *Server) lookUpHTTPS(ctx context.Context, l *slog.Logger, dctx *dnsContext, rule *transport.Rule, host string) {
+	s.setCustomUpstream(ctx, l, dctx.proxyCtx, "transport")
+	if s.processUpstream(ctx, l, dctx) == resultCodeSuccess {
+		l.DebugContext(
+			ctx,
+			"processing upstream success",
+			"host", host,
+			"question", dns.TypeHTTPS,
+		)
+		rule.Domain = dctx.proxyCtx.Req.Question[0].Name
+		rule.ProtocolSupport = transport.ProtocolAuto
+		rule.HasLookUpHTTPS = true
+		rule.HasECH = false
+		for _, rr := range dctx.proxyCtx.Res.Answer {
+			if https, ok := rr.(*dns.HTTPS); ok {
+				for _, opt := range https.Value {
+					if alpn, ok := opt.(*dns.SVCBAlpn); ok {
+						if slices.Contains(alpn.Alpn, "h3") {
+							rule.ProtocolSupport = transport.ProtocolHTTP3
+						}
+					}
+					if ech, ok := opt.(*dns.SVCBECHConfig); ok {
+						s.transport.SetEch(ech.ECH)
+						rule.HasECH = true
+					}
+				}
+				break
+			}
+		}
+	}
 }
 
 func (s *Server) lookupIPAddr(ctx context.Context, host, remoteAddr string, qtype uint16, ch chan resultCode) {
