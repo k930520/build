@@ -47,14 +47,14 @@ type cachedResponse struct {
 }
 
 type Transport struct {
-	logger         *slog.Logger     // 日志
-	mu             *sync.Mutex      // 锁
-	cache          *cachedResponse  // 缓存
-	rules          map[string]*Rule // 规则映射
-	ech            []byte           // ECH 数据
-	proxyTransport *http.Transport  // 代理
-	h2Transport    *http.Transport  // HTTP/2
-	h3Transport    *http3.Transport // HTTP/3
+	logger         *slog.Logger
+	mu             *sync.Mutex
+	cache          *cachedResponse
+	rules          map[string]*Rule
+	ech            []byte
+	proxyTransport *http.Transport
+	h2Transport    *http.Transport
+	h3Transport    *http3.Transport
 }
 
 func (t *Transport) Ech() []byte {
@@ -229,11 +229,17 @@ func NewTransport(l *slog.Logger) *Transport {
 		tlsConn := tls.Client(rawConn, tlsConfig)
 		err = tlsConn.Handshake()
 		if err != nil {
+			if matchRule.HasECH {
+				matchRule.HasLookUpHTTPS = false
+			}
 			_ = rawConn.Close()
 			logger.ErrorContext(ctx, "TLS handshake failed", slogutil.KeyError, err)
 			return nil, err
 		}
 		state := tlsConn.ConnectionState()
+		if matchRule.HasECH && state.ECHAccepted && state.HelloRetryRequest {
+			matchRule.HasLookUpHTTPS = false
+		}
 		logger.Info("ConnectionState", host, state.NegotiatedProtocol, host, state.Version)
 		return tlsConn, nil
 	}
